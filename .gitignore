@@ -2,3 +2,4 @@ node_modules/
 shared_files/
 metadata.json
 *.tmp
+activity.log

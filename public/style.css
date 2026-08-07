@@ -173,10 +173,20 @@ th {
 td {
   padding: 14px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  max-width: 200px;
+}
+
+td.file-name {
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.actions-container {
+  display: flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
 }
 
 .mono-text {
@@ -205,7 +215,7 @@ td {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 16px;
+  padding: 8px 14px;
   border-radius: 8px;
   font-size: 0.85rem;
   font-weight: 600;
@@ -213,6 +223,10 @@ td {
   border: none;
   text-decoration: none;
   transition: background-color 0.2s, transform 0.1s;
+}
+
+.btn-emoji {
+  margin-right: 4px;
 }
 
 .btn-primary {
@@ -242,9 +256,7 @@ td {
 }
 
 .btn-icon {
-  padding: 6px 10px;
   border-radius: 6px;
-  margin-right: 6px;
 }
 
 .button-group {
@@ -296,9 +308,23 @@ td {
 }
 
 /* Responsive Adjustments */
-@media (max-width: 480px) {
+@media (max-width: 580px) {
   body { padding: 10px; }
   h1 { font-size: 2.2rem; }
   .card { padding: 16px; }
-  td { max-width: 120px; }
+  
+  /* Hide button text on mobile to fit screen */
+  .btn-text {
+    display: none;
+  }
+  .btn-emoji {
+    margin-right: 0;
+  }
+  .btn {
+    padding: 8px 12px;
+    font-size: 1.15rem; /* Larger tap targets */
+  }
+  td.file-name {
+    max-width: 100px;
+  }
 }

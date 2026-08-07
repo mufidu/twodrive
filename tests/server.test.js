@@ -1,3 +1,4 @@
+process.env.NODE_ENV = 'test';
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
@@ -28,6 +29,9 @@ test('API Upload and Retrieval lifecycle', async (t) => {
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const port = server.address().port;
+
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  await app.saveMetadata();
 
   try {
     // 1. Check list of files initially empty
@@ -97,6 +101,9 @@ test('Sanitizes uploaded filename and handles expired files', async (t) => {
   await new Promise((resolve) => server.once('listening', resolve));
   const port = server.address().port;
 
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  await app.saveMetadata();
+
   try {
     // Upload file with special characters in name
     const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
@@ -152,6 +159,9 @@ test('GET /share/:slug returns 200 OK', async (t) => {
   await new Promise((resolve) => server.once('listening', resolve));
   const port = server.address().port;
 
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  await app.saveMetadata();
+
   try {
     const res = await fetch(`http://localhost:${port}/share/test-slug`);
     assert.strictEqual(res.status, 200);
@@ -164,6 +174,9 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
   const app = require('../server.js');
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
+
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  await app.saveMetadata();
 
   try {
     // 1. Create a mock metadata file with one expired file (8 days old)
@@ -182,7 +195,7 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
       }
     };
     Object.assign(app.metadata, meta);
-    fs.writeFileSync(path.join(__dirname, '../metadata.json'), JSON.stringify(app.metadata, null, 2));
+    fs.writeFileSync(path.join(__dirname, '../metadata.test.json'), JSON.stringify(app.metadata, null, 2));
 
     // Create physical files
     const sharedDir = path.join(__dirname, '../shared_files');
@@ -195,7 +208,7 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
     await purgeExpiredFiles();
 
     // 3. Verify expired file was deleted, and fresh file remains
-    const updatedMeta = JSON.parse(fs.readFileSync(path.join(__dirname, '../metadata.json'), 'utf8'));
+    const updatedMeta = JSON.parse(fs.readFileSync(path.join(__dirname, '../metadata.test.json'), 'utf8'));
     assert.strictEqual(updatedMeta['expired-slug'], undefined);
     assert.ok(updatedMeta['fresh-slug']);
     assert.strictEqual(fs.existsSync(path.join(__dirname, '../shared_files/expired.txt')), false);
@@ -203,7 +216,7 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
 
   } finally {
     server.close();
-    const metaFile = path.join(__dirname, '../metadata.json');
+    const metaFile = path.join(__dirname, '../metadata.test.json');
     if (fs.existsSync(metaFile)) fs.unlinkSync(metaFile);
     const sharedDir = path.join(__dirname, '../shared_files');
     if (fs.existsSync(sharedDir)) {

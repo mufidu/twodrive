@@ -58,13 +58,21 @@ async function loadFiles() {
       const link = `${window.location.origin}/share/${file.slug}`;
       return `
         <tr>
-          <td class="mono-text" title="${file.name}">${file.name}</td>
+          <td class="mono-text file-name" title="${file.name}">${file.name}</td>
           <td class="meta-text">${formatBytes(file.size)}</td>
           <td class="expiry-text">${file.expiresInDays} days</td>
           <td>
-            <button class="btn btn-secondary btn-icon" onclick="copyLink('${link}')">Copy Link</button>
-            <a class="btn btn-primary btn-icon" href="/download/${file.slug}">Download</a>
-            <button class="btn btn-danger btn-icon" onclick="deleteFile('${file.slug}')">Delete</button>
+            <div class="actions-container">
+              <button class="btn btn-secondary btn-icon" onclick="copyLink('${link}', '${file.name}')">
+                <span class="btn-emoji">🔗</span><span class="btn-text">Copy Link</span>
+              </button>
+              <a class="btn btn-primary btn-icon" href="/download/${file.slug}">
+                <span class="btn-emoji">📥</span><span class="btn-text">Download</span>
+              </a>
+              <button class="btn btn-danger btn-icon" onclick="deleteFile('${file.slug}')">
+                <span class="btn-emoji">🗑️</span><span class="btn-text">Delete</span>
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -102,9 +110,16 @@ focusClear.addEventListener('click', () => {
   window.history.pushState({}, '', '/');
 });
 
-window.copyLink = function(link) {
+window.copyLink = function(link, filename) {
   navigator.clipboard.writeText(link);
   showToast('Copied shareable link to clipboard!');
+  
+  // Log event to backend
+  fetch('/api/log-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: 'COPY', details: `Link for "${filename}" copied` })
+  }).catch(console.error);
 };
 
 window.deleteFile = async function(slug) {

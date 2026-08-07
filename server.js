@@ -11,7 +11,35 @@ if (!fs.existsSync(FILES_DIR)) {
   fs.mkdirSync(FILES_DIR, { recursive: true });
 }
 
-const METADATA_PATH = path.join(__dirname, 'metadata.json');
+const METADATA_PATH = process.env.NODE_ENV === 'test'
+  ? path.join(__dirname, 'metadata.test.json')
+  : path.join(__dirname, 'metadata.json');
+const LOG_FILE = path.join(__dirname, 'activity.log');
+
+// Pretty Logger
+function formatBytes(bytes) {
+  if (bytes === 0) return '0 Bytes';
+  const k = 1024;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+function logActivity(emoji, event, details, isError = false) {
+  const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
+  const color = isError ? '\x1b[31m' : (event === 'UPLOAD' ? '\x1b[32m' : (event === 'DOWNLOAD' ? '\x1b[36m' : (event === 'DELETE' ? '\x1b[35m' : '\x1b[33m')));
+  const logMsg = `[${timestamp}] ${emoji} ${color}${event.padEnd(8)}\x1b[0m | ${details}`;
+  
+  console.log(logMsg);
+  
+  // Write to log file (strip ANSI colors)
+  const plainMsg = `[${timestamp}] ${emoji} ${event.padEnd(8)} | ${details.replace(/\x1b\[\d+m/g, '')}\n`;
+  try {
+    fs.appendFileSync(LOG_FILE, plainMsg);
+  } catch (e) {
+    console.error('Failed to write to activity.log:', e);
+  }
+}
 
 const DATACOM_WORDS = [
   'ospf', 'bgp', 'mpls', 'vlan', 'router', 'switch', 'packet', 'frame', 'subnet',
@@ -27,7 +55,7 @@ function loadMetadata() {
     const data = fs.readFileSync(METADATA_PATH, 'utf8');
     return JSON.parse(data);
   } catch (e) {
-    console.error('Failed to read/parse metadata.json:', e);
+    logActivity('❌', 'ERROR', `Failed to read/parse metadata.json: ${e.message}`, true);
     throw e;
   }
 }
@@ -42,7 +70,7 @@ async function saveMetadata() {
 }
 app.saveMetadata = saveMetadata;
 
-async function deleteFileBySlug(slug) {
+async function deleteFileBySlug(slug, reason = 'user request') {
   const info = metadata[slug];
   if (!info) return false;
   const filePath = path.join(FILES_DIR, info.savedName);
@@ -50,12 +78,13 @@ async function deleteFileBySlug(slug) {
     await fs.promises.unlink(filePath);
   } catch (e) {
     if (e.code !== 'ENOENT') {
-      console.error(`Failed to delete physical file ${filePath}:`, e);
-      throw e; // prevent deleting metadata entry
+      logActivity('❌', 'ERROR', `Failed to delete physical file ${filePath}: ${e.message}`, true);
+      throw e;
     }
   }
   delete metadata[slug];
   await saveMetadata();
+  logActivity('🗑️', 'DELETE', `File: "${info.filename}" (${slug}) | Reason: ${reason}`);
   return true;
 }
 app.deleteFileBySlug = deleteFileBySlug;
@@ -79,7 +108,6 @@ function generateSlug(meta) {
   return `share-${Date.now()}`;
 }
 
-// Multer config
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, FILES_DIR),
   filename: (req, file, cb) => {
@@ -100,7 +128,7 @@ app.get('/api/files', asyncHandler(async (req, res) => {
     const info = metadata[slug];
     const ageMs = Date.now() - new Date(info.uploadedAt).getTime();
     if (ageMs > 7 * 24 * 60 * 60 * 1000) {
-      await deleteFileBySlug(slug);
+      await deleteFileBySlug(slug, 'expiration');
     } else {
       const expiresInDays = Math.max(0, (7 - ageMs / (1000 * 60 * 60 * 24))).toFixed(2);
       filesList.push({
@@ -132,31 +160,49 @@ app.post('/api/upload', upload.single('file'), asyncHandler(async (req, res) => 
   const host = req.get('host');
   const link = `${protocol}://${host}/share/${slug}`;
 
+  logActivity('📤', 'UPLOAD', `File: "${req.file.originalname}" (${slug}) | Size: ${formatBytes(req.file.size)}`);
+
   res.json({ success: true, slug, link });
 }));
 
 app.get('/download/:slug', asyncHandler(async (req, res) => {
   const info = metadata[req.params.slug];
-  if (!info) return res.status(404).send('File not found');
+  if (!info) {
+    logActivity('⚠️', 'WARN', `Download attempt for non-existent slug: "${req.params.slug}"`);
+    return res.status(404).send('File not found');
+  }
 
   const ageMs = Date.now() - new Date(info.uploadedAt).getTime();
   if (ageMs > 7 * 24 * 60 * 60 * 1000) {
-    await deleteFileBySlug(req.params.slug);
+    await deleteFileBySlug(req.params.slug, 'expiration check');
+    logActivity('⚠️', 'WARN', `Download attempt for expired slug: "${req.params.slug}"`);
     return res.status(410).send('File expired');
   }
 
   const filePath = path.join(FILES_DIR, info.savedName);
-  if (!fs.existsSync(filePath)) return res.status(404).send('Physical file missing');
+  if (!fs.existsSync(filePath)) {
+    logActivity('❌', 'ERROR', `Physical file missing on download: "${info.filename}" (${req.params.slug})`, true);
+    return res.status(404).send('Physical file missing');
+  }
 
+  logActivity('📥', 'DOWNLOAD', `File: "${info.filename}" (${req.params.slug}) | Size: ${formatBytes(info.size)}`);
   res.download(filePath, info.filename);
 }));
 
 app.delete('/api/files/:slug', asyncHandler(async (req, res) => {
-  const deleted = await deleteFileBySlug(req.params.slug);
+  const deleted = await deleteFileBySlug(req.params.slug, 'user request');
   if (!deleted) return res.status(404).json({ error: 'File not found' });
-
   res.json({ success: true });
 }));
+
+// Route to log client-side events like Copy Link
+app.post('/api/log-event', (req, res) => {
+  const { event, details } = req.body;
+  if (event === 'COPY') {
+    logActivity('🔗', 'COPY', details);
+  }
+  res.json({ success: true });
+});
 
 app.get('/share/:slug', (req, res) => {
   const indexPath = path.join(__dirname, 'public/index.html');
@@ -166,11 +212,10 @@ app.get('/share/:slug', (req, res) => {
   res.type('html').send('<!DOCTYPE html><html><body>Fileshare</body></html>');
 });
 
-
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.use((err, req, res, next) => {
-  console.error(err);
+  logActivity('❌', 'ERROR', `${err.message || err}`, true);
   const status = err.status || err.statusCode || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
   res.status(status).json({ error: err.message || 'Internal server error' });
 });
@@ -185,13 +230,13 @@ async function purgeExpiredFiles() {
     const info = metadata[slug];
     const ageMs = now - new Date(info.uploadedAt).getTime();
     if (ageMs > SevenDaysMs) {
-      console.log(`Purging expired file: ${info.filename} (${slug})`);
+      logActivity('🧹', 'PURGE', `Expired file: "${info.filename}" (${slug})`);
       const filePath = path.join(FILES_DIR, info.savedName);
       try {
         await fs.promises.unlink(filePath);
       } catch (e) {
         if (e.code !== 'ENOENT') {
-          console.error(`Failed to delete physical file ${filePath}:`, e);
+          logActivity('❌', 'ERROR', `Failed to delete physical file ${filePath}: ${e.message}`, true);
           continue; // skip metadata deletion on unlink error
         }
       }
@@ -211,19 +256,12 @@ setInterval(() => {
   purgeExpiredFiles().catch(console.error);
 }, 60 * 60 * 1000).unref();
 
-// Export helper for tests
 app.purgeExpiredFiles = purgeExpiredFiles;
 
 if (require.main === module) {
   app.listen(3000, () => {
-    console.log('Server running on port 3000');
+    logActivity('🚀', 'START', 'FileShare server successfully running on port 3000');
   });
 }
 
 module.exports = app;
-
-
-
-
-
-
