@@ -54,29 +54,55 @@ async function loadFiles() {
       return;
     }
 
-    filesBody.innerHTML = files.map(file => {
-      const link = `${window.location.origin}/share/${file.slug}`;
-      return `
-        <tr>
-          <td class="mono-text file-name" title="${file.name}">${file.name}</td>
-          <td class="meta-text">${formatBytes(file.size)}</td>
-          <td class="expiry-text">${file.expiresInDays} days</td>
-          <td>
-            <div class="actions-container">
-              <button class="btn btn-secondary btn-icon" onclick="copyLink('${link}', '${file.name}')">
-                <span class="btn-emoji">🔗</span><span class="btn-text">Copy Link</span>
-              </button>
-              <a class="btn btn-primary btn-icon" href="/download/${file.slug}">
-                <span class="btn-emoji">📥</span><span class="btn-text">Download</span>
-              </a>
-              <button class="btn btn-danger btn-icon" onclick="deleteFile('${file.slug}')">
-                <span class="btn-emoji">🗑️</span><span class="btn-text">Delete</span>
-              </button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    filesBody.innerHTML = '';
+    files.forEach(file => {
+      const link = `${window.location.origin}/share/${encodeURIComponent(file.slug)}`;
+      const tr = document.createElement('tr');
+
+      const tdName = document.createElement('td');
+      tdName.className = 'mono-text file-name';
+      tdName.title = file.name;
+      tdName.textContent = file.name;
+
+      const tdSize = document.createElement('td');
+      tdSize.className = 'meta-text';
+      tdSize.textContent = formatBytes(file.size);
+
+      const tdExpiry = document.createElement('td');
+      tdExpiry.className = 'expiry-text';
+      tdExpiry.textContent = `${file.expiresInDays} days`;
+
+      const tdActions = document.createElement('td');
+      const divActions = document.createElement('div');
+      divActions.className = 'actions-container';
+
+      const btnCopy = document.createElement('button');
+      btnCopy.className = 'btn btn-secondary btn-icon';
+      btnCopy.innerHTML = '<span class="btn-emoji">🔗</span><span class="btn-text">Copy Link</span>';
+      btnCopy.addEventListener('click', () => copyLink(link, file.name));
+
+      const aDownload = document.createElement('a');
+      aDownload.className = 'btn btn-primary btn-icon';
+      aDownload.href = `/download/${encodeURIComponent(file.slug)}`;
+      aDownload.innerHTML = '<span class="btn-emoji">📥</span><span class="btn-text">Download</span>';
+
+      const btnDelete = document.createElement('button');
+      btnDelete.className = 'btn btn-danger btn-icon';
+      btnDelete.innerHTML = '<span class="btn-emoji">🗑️</span><span class="btn-text">Delete</span>';
+      btnDelete.addEventListener('click', () => deleteFile(file.slug));
+
+      divActions.appendChild(btnCopy);
+      divActions.appendChild(aDownload);
+      divActions.appendChild(btnDelete);
+      tdActions.appendChild(divActions);
+
+      tr.appendChild(tdName);
+      tr.appendChild(tdSize);
+      tr.appendChild(tdExpiry);
+      tr.appendChild(tdActions);
+
+      filesBody.appendChild(tr);
+    });
   } catch (e) {
     filesBody.innerHTML = `<tr><td colspan="4" class="empty-state">Error loading dashboard files.</td></tr>`;
   }
@@ -174,19 +200,30 @@ function uploadFile(file) {
 
   const progressItem = document.createElement('div');
   progressItem.className = 'progress-item';
-  progressItem.innerHTML = `
-    <div class="progress-info">
-      <span class="mono-text">${file.name}</span>
-      <span class="pct">0%</span>
-    </div>
-    <div class="progress-bar-bg">
-      <div class="progress-bar-fill"></div>
-    </div>
-  `;
-  progressList.appendChild(progressItem);
 
-  const bar = progressItem.querySelector('.progress-bar-fill');
-  const pctSpan = progressItem.querySelector('.pct');
+  const progressInfo = document.createElement('div');
+  progressInfo.className = 'progress-info';
+
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'mono-text';
+  nameSpan.textContent = file.name;
+
+  const pctSpan = document.createElement('span');
+  pctSpan.className = 'pct';
+  pctSpan.textContent = '0%';
+
+  progressInfo.appendChild(nameSpan);
+  progressInfo.appendChild(pctSpan);
+
+  const barBg = document.createElement('div');
+  barBg.className = 'progress-bar-bg';
+  const bar = document.createElement('div');
+  bar.className = 'progress-bar-fill';
+  barBg.appendChild(bar);
+
+  progressItem.appendChild(progressInfo);
+  progressItem.appendChild(barBg);
+  progressList.appendChild(progressItem);
 
   const xhr = new XMLHttpRequest();
   const formData = new FormData();

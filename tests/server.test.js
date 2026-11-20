@@ -269,6 +269,97 @@ test('Download supports byte-range requests', async (t) => {
   }
 });
 
+test('Security headers are present', async (t) => {
+  const app = require('../server.js');
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+
+  try {
+    const res = await fetch(`http://localhost:${port}/share/test-slug`);
+    assert.strictEqual(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(res.headers.get('content-security-policy'));
+  } finally {
+    server.close();
+  }
+});
+
+test('Enforces shared storage quota on upload', async (t) => {
+  const app = require('../server.js');
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  // Mock an existing file consuming almost full quota (10GB)
+  app.metadata['big-file'] = {
+    filename: 'big.iso',
+    savedName: 'big.iso',
+    size: 10 * 1024 * 1024 * 1024 - 10,
+    uploadedAt: new Date().toISOString()
+  };
+  await app.saveMetadata();
+
+  try {
+    const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
+    const body = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="overflow.txt"',
+      'Content-Type: text/plain',
+      '',
+      'This payload is 26 bytes and will overflow the remaining 10 bytes quota',
+      `--${boundary}--`,
+      ''
+    ].join('\r\n');
+
+    const res = await fetch(`http://localhost:${port}/api/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`
+      },
+      body: body
+    });
+
+    assert.strictEqual(res.status, 413);
+    const data = await res.json();
+    assert.ok(data.error.includes('Shared storage quota exceeded'));
+  } finally {
+    server.close();
+    Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+    await app.saveMetadata();
+  }
+});
+
+test('Validates and sanitizes log event endpoint', async (t) => {
+  const app = require('../server.js');
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+
+  try {
+    // 1. Invalid payload format
+    const badRes = await fetch(`http://localhost:${port}/api/log-event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 123, details: {} })
+    });
+    assert.strictEqual(badRes.status, 400);
+
+    // 2. Valid payload with CRLF injection attempt
+    const goodRes = await fetch(`http://localhost:${port}/api/log-event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'COPY', details: "Link copied\nFAKE_LOG_ENTRY" })
+    });
+    assert.strictEqual(goodRes.status, 200);
+    const data = await goodRes.json();
+    assert.strictEqual(data.success, true);
+  } finally {
+    server.close();
+  }
+});
+
+
 
 
 

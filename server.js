@@ -3,6 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
 const { Transform, pipeline } = require('stream');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 
 class ThrottleTransform extends Transform {
   constructor(rateLimitBps) {
@@ -56,7 +58,54 @@ const DOWNLOAD_RATE_LIMIT = process.env.DOWNLOAD_RATE_LIMIT
   : (process.env.NODE_ENV === 'test' ? 0 : 40 * 1024);
 
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"]
+    }
+  },
+  crossOriginEmbedderPolicy: false
+}));
+
+const isTestEnv = process.env.NODE_ENV === 'test';
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isTestEnv ? 10000 : 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' }
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isTestEnv ? 10000 : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Upload rate limit exceeded. Please wait before uploading more files.' }
+});
+
+const logLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isTestEnv ? 10000 : 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Log rate limit exceeded.' }
+});
+
+const MAX_STORAGE_QUOTA = process.env.MAX_STORAGE_QUOTA
+  ? parseInt(process.env.MAX_STORAGE_QUOTA, 10)
+  : 10 * 1024 * 1024 * 1024; // 10 GB default
+
+app.use(express.json({ limit: '100kb' }));
+app.use('/api/', apiLimiter);
 
 const FILES_DIR = process.env.NODE_ENV === 'test'
   ? path.join(__dirname, 'shared_files_test')
@@ -116,6 +165,11 @@ function loadMetadata() {
 
 let metadata = loadMetadata();
 app.metadata = metadata;
+
+function getTotalStorageUsage() {
+  return Object.values(metadata).reduce((acc, file) => acc + (file.size || 0), 0);
+}
+app.getTotalStorageUsage = getTotalStorageUsage;
 
 async function saveMetadata() {
   const tmpPath = `${METADATA_PATH}.${Date.now()}_${Math.random().toString(36).slice(2)}.tmp`;
@@ -198,8 +252,20 @@ app.get('/api/files', asyncHandler(async (req, res) => {
   res.json(filesList);
 }));
 
-app.post('/api/upload', upload.single('file'), asyncHandler(async (req, res) => {
+app.post('/api/upload', uploadLimiter, upload.single('file'), asyncHandler(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+  // Enforce shared storage quota
+  const currentTotal = getTotalStorageUsage();
+  if (currentTotal + req.file.size > MAX_STORAGE_QUOTA) {
+    try {
+      await fs.promises.unlink(req.file.path);
+    } catch (e) {}
+    logActivity('⚠️', 'WARN', `Upload rejected: Shared quota exceeded (${formatBytes(currentTotal + req.file.size)} > ${formatBytes(MAX_STORAGE_QUOTA)})`);
+    return res.status(413).json({
+      error: `Shared storage quota exceeded (Max ${formatBytes(MAX_STORAGE_QUOTA)}). Please delete older files.`
+    });
+  }
 
   const slug = generateSlug(metadata);
   metadata[slug] = {
@@ -286,10 +352,15 @@ app.delete('/api/files/:slug', asyncHandler(async (req, res) => {
 }));
 
 // Route to log client-side events like Copy Link
-app.post('/api/log-event', (req, res) => {
-  const { event, details } = req.body;
+app.post('/api/log-event', logLimiter, (req, res) => {
+  const { event, details } = req.body || {};
+  if (typeof event !== 'string' || typeof details !== 'string') {
+    return res.status(400).json({ error: 'Invalid log payload' });
+  }
+  // Sanitize: strip newlines & control chars to prevent log spoofing, limit length
+  const sanitizedDetails = details.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').slice(0, 200).trim();
   if (event === 'COPY') {
-    logActivity('🔗', 'COPY', details);
+    logActivity('🔗', 'COPY', sanitizedDetails);
   }
   res.json({ success: true });
 });
