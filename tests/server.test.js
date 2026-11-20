@@ -88,7 +88,7 @@ test('API Upload and Retrieval lifecycle', async (t) => {
     server.close();
     Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
     await app.saveMetadata();
-    const sharedDir = path.join(__dirname, '../shared_files');
+    const sharedDir = path.join(__dirname, '../shared_files_test');
     if (fs.existsSync(sharedDir)) {
       fs.readdirSync(sharedDir).forEach(f => fs.unlinkSync(path.join(sharedDir, f)));
     }
@@ -146,7 +146,7 @@ test('Sanitizes uploaded filename and handles expired files', async (t) => {
     server.close();
     Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
     await app.saveMetadata();
-    const sharedDir = path.join(__dirname, '../shared_files');
+    const sharedDir = path.join(__dirname, '../shared_files_test');
     if (fs.existsSync(sharedDir)) {
       fs.readdirSync(sharedDir).forEach(f => fs.unlinkSync(path.join(sharedDir, f)));
     }
@@ -198,10 +198,10 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
     fs.writeFileSync(path.join(__dirname, '../metadata.test.json'), JSON.stringify(app.metadata, null, 2));
 
     // Create physical files
-    const sharedDir = path.join(__dirname, '../shared_files');
+    const sharedDir = path.join(__dirname, '../shared_files_test');
     if (!fs.existsSync(sharedDir)) fs.mkdirSync(sharedDir, { recursive: true });
-    fs.writeFileSync(path.join(__dirname, '../shared_files/expired.txt'), 'old payload');
-    fs.writeFileSync(path.join(__dirname, '../shared_files/fresh.txt'), 'new payload');
+    fs.writeFileSync(path.join(sharedDir, 'expired.txt'), 'old payload');
+    fs.writeFileSync(path.join(sharedDir, 'fresh.txt'), 'new payload');
 
     // 2. Trigger the purge logic manually (exported from server.js)
     const { purgeExpiredFiles } = require('../server.js');
@@ -211,14 +211,14 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
     const updatedMeta = JSON.parse(fs.readFileSync(path.join(__dirname, '../metadata.test.json'), 'utf8'));
     assert.strictEqual(updatedMeta['expired-slug'], undefined);
     assert.ok(updatedMeta['fresh-slug']);
-    assert.strictEqual(fs.existsSync(path.join(__dirname, '../shared_files/expired.txt')), false);
-    assert.strictEqual(fs.existsSync(path.join(__dirname, '../shared_files/fresh.txt')), true);
+    assert.strictEqual(fs.existsSync(path.join(sharedDir, 'expired.txt')), false);
+    assert.strictEqual(fs.existsSync(path.join(sharedDir, 'fresh.txt')), true);
 
   } finally {
     server.close();
     const metaFile = path.join(__dirname, '../metadata.test.json');
     if (fs.existsSync(metaFile)) fs.unlinkSync(metaFile);
-    const sharedDir = path.join(__dirname, '../shared_files');
+    const sharedDir = path.join(__dirname, '../shared_files_test');
     if (fs.existsSync(sharedDir)) {
       fs.readdirSync(sharedDir).forEach(f => {
         try { fs.unlinkSync(path.join(sharedDir, f)); } catch(e){}
@@ -226,6 +226,49 @@ test('Auto-cleanup deletes files older than 7 days', async (t) => {
     }
   }
 });
+
+test('Download supports byte-range requests', async (t) => {
+  const app = require('../server.js');
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const port = server.address().port;
+
+  Object.keys(app.metadata).forEach(k => delete app.metadata[k]);
+  await app.saveMetadata();
+
+  try {
+    const sharedDir = path.join(__dirname, '../shared_files_test');
+    if (!fs.existsSync(sharedDir)) fs.mkdirSync(sharedDir, { recursive: true });
+    fs.writeFileSync(path.join(sharedDir, 'range-test.txt'), '0123456789abcdef');
+
+    app.metadata['range-slug'] = {
+      filename: 'range-test.txt',
+      savedName: 'range-test.txt',
+      size: 16,
+      uploadedAt: new Date().toISOString()
+    };
+    await app.saveMetadata();
+
+    const res = await fetch(`http://localhost:${port}/download/range-slug`, {
+      headers: { Range: 'bytes=0-9' }
+    });
+    assert.strictEqual(res.status, 206);
+    assert.strictEqual(res.headers.get('content-range'), 'bytes 0-9/16');
+    const text = await res.text();
+    assert.strictEqual(text, '0123456789');
+  } finally {
+    server.close();
+    const metaFile = path.join(__dirname, '../metadata.test.json');
+    if (fs.existsSync(metaFile)) fs.unlinkSync(metaFile);
+    const sharedDir = path.join(__dirname, '../shared_files_test');
+    if (fs.existsSync(sharedDir)) {
+      fs.readdirSync(sharedDir).forEach(f => {
+        try { fs.unlinkSync(path.join(sharedDir, f)); } catch(e){}
+      });
+    }
+  }
+});
+
 
 
 

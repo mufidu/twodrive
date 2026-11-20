@@ -2,11 +2,65 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
+const { Transform, pipeline } = require('stream');
+
+class ThrottleTransform extends Transform {
+  constructor(rateLimitBps) {
+    super();
+    this.rateLimitBps = rateLimitBps; // bytes per second
+    this.chunkSize = 8 * 1024; // 8KB slices for smooth buffer pacing
+    this.timer = null;
+    this.isDestroyed = false;
+  }
+
+  _transform(chunk, encoding, callback) {
+    if (!this.rateLimitBps || this.rateLimitBps <= 0) {
+      this.push(chunk);
+      return callback();
+    }
+
+    let offset = 0;
+    const processNext = () => {
+      if (this.isDestroyed) return;
+      if (offset >= chunk.length) {
+        return callback();
+      }
+      const end = Math.min(offset + this.chunkSize, chunk.length);
+      const slice = chunk.subarray(offset, end);
+      offset = end;
+      this.push(slice);
+
+      const delayMs = Math.round((slice.length / this.rateLimitBps) * 1000);
+      if (delayMs <= 0) {
+        processNext();
+      } else {
+        this.timer = setTimeout(processNext, delayMs);
+      }
+    };
+
+    processNext();
+  }
+
+  _destroy(err, callback) {
+    this.isDestroyed = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    callback(err);
+  }
+}
+
+const DOWNLOAD_RATE_LIMIT = process.env.DOWNLOAD_RATE_LIMIT
+  ? parseInt(process.env.DOWNLOAD_RATE_LIMIT, 10)
+  : (process.env.NODE_ENV === 'test' ? 0 : 40 * 1024);
 
 const app = express();
 app.use(express.json());
 
-const FILES_DIR = path.join(__dirname, 'shared_files');
+const FILES_DIR = process.env.NODE_ENV === 'test'
+  ? path.join(__dirname, 'shared_files_test')
+  : path.join(__dirname, 'shared_files');
 if (!fs.existsSync(FILES_DIR)) {
   fs.mkdirSync(FILES_DIR, { recursive: true });
 }
@@ -186,7 +240,43 @@ app.get('/download/:slug', asyncHandler(async (req, res) => {
   }
 
   logActivity('📥', 'DOWNLOAD', `File: "${info.filename}" (${req.params.slug}) | Size: ${formatBytes(info.size)}`);
-  res.download(filePath, info.filename);
+
+  const stat = await fs.promises.stat(filePath);
+  res.attachment(info.filename);
+
+  const range = req.headers.range;
+  let readStream;
+
+  if (range) {
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+
+    if (isNaN(start) || start >= stat.size || (parts[1] && end >= stat.size) || start > end) {
+      res.setHeader('Content-Range', `bytes */${stat.size}`);
+      return res.status(416).send('Requested Range Not Satisfiable');
+    }
+
+    const chunksize = (end - start) + 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', chunksize);
+    if (req.method === 'HEAD') return res.end();
+    readStream = fs.createReadStream(filePath, { start, end });
+  } else {
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', stat.size);
+    if (req.method === 'HEAD') return res.end();
+    readStream = fs.createReadStream(filePath);
+  }
+
+  const throttle = new ThrottleTransform(DOWNLOAD_RATE_LIMIT);
+  pipeline(readStream, throttle, res, (err) => {
+    if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      logActivity('❌', 'ERROR', `Stream pipeline error: ${err.message}`, true);
+    }
+  });
 }));
 
 app.delete('/api/files/:slug', asyncHandler(async (req, res) => {
@@ -260,7 +350,8 @@ app.purgeExpiredFiles = purgeExpiredFiles;
 
 if (require.main === module) {
   app.listen(3000, () => {
-    logActivity('🚀', 'START', 'FileShare server successfully running on port 3000');
+    const rateDesc = DOWNLOAD_RATE_LIMIT ? `${formatBytes(DOWNLOAD_RATE_LIMIT)}/s` : 'unlimited';
+    logActivity('🚀', 'START', `FileShare server successfully running on port 3000 (throttle: ${rateDesc})`);
   });
 }
 

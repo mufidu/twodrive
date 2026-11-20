@@ -1,5 +1,8 @@
 node_modules/
 shared_files/
+shared_files_test/
 metadata.json
+metadata.test.json
 *.tmp
 activity.log
+overtime_nov/
