@@ -35,7 +35,7 @@ The Cloudflare account still has the R2 pay-as-you-go subscription, and R2's fre
 Wrangler 4.177+ is installed globally. There are no npm dependencies to install.
 
 ```powershell
-cd C:\Users\USER\repos\fileshare
+cd C:\Users\USER\repos\twodrive
 npm test          # node --test tests/worker.test.mjs, uses node:sqlite as a D1 stand-in
 wrangler dev      # local Worker with local R2/D1
 wrangler deploy   # deploy Worker, assets, and twodrive.mufidu.com custom domain
