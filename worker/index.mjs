@@ -330,13 +330,14 @@ async function handlePart(request, env, cfg, uploadId, partNumberRaw, now) {
   if (!/^\d+$/.test(partNumberRaw)) return json({ error: 'Invalid part number' }, 400);
   const partNumber = Number(partNumberRaw);
   if (partNumber < 1 || partNumber > 10000) return json({ error: 'Invalid part number' }, 400);
-  const pending = await env.DB.prepare("SELECT key FROM uploads WHERE upload_id = ? AND kind = 'multipart'").bind(uploadId).first();
+  const pending = await env.DB.prepare("SELECT key, size FROM uploads WHERE upload_id = ? AND kind = 'multipart'").bind(uploadId).first();
   if (!pending) return json({ error: 'Upload session not found or expired' }, 404);
+  const totalParts = Math.ceil(pending.size / cfg.chunkSize);
+  if (partNumber > totalParts) return json({ error: 'Part number exceeds the declared file size' }, 400);
+  const expectedLength = partNumber === totalParts ? pending.size - cfg.chunkSize * (totalParts - 1) : cfg.chunkSize;
   const lengthHeader = request.headers.get('content-length');
-  if (lengthHeader !== null) {
-    if (!/^\d+$/.test(lengthHeader) || Number(lengthHeader) <= 0) return json({ error: 'Invalid part length' }, 400);
-    if (Number(lengthHeader) > cfg.chunkSize) return json({ error: 'Upload part too large' }, 413);
-  }
+  if (lengthHeader === null || !/^\d+$/.test(lengthHeader)) return json({ error: 'Content-Length is required for each part' }, 411);
+  if (Number(lengthHeader) !== expectedLength) return json({ error: 'Upload part does not match the declared file size' }, 400);
   if (!request.body) return json({ error: 'Upload part is empty' }, 400);
   if (!await reserveOps(env, 1, 0, cfg, now)) {
     return json({ error: 'Monthly free R2 write budget reached. Try again next month.' }, 429);
@@ -367,6 +368,10 @@ async function handleComplete(request, env, cfg, url, uploadId, now) {
     normalized.push({ partNumber: part.partNumber, etag: part.etag });
   }
   normalized.sort((a, b) => a.partNumber - b.partNumber);
+  const totalParts = Math.ceil(pending.size / cfg.chunkSize);
+  if (normalized.length !== totalParts || normalized.some((part, index) => part.partNumber !== index + 1)) {
+    return json({ error: 'Parts do not match the declared file size' }, 400);
+  }
   if (!await reserveOps(env, 1, 0, cfg, now)) {
     return json({ error: 'Monthly free R2 write budget reached. Try again next month.' }, 429);
   }

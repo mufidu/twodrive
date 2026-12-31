@@ -321,6 +321,19 @@ test('Multipart upload supports large files, range downloads, and abort', async 
   assert.equal(session.partSize, 8);
   assert.ok(session.uploadId);
 
+  const extraPart = await call(env, `/api/upload/${encodeURIComponent(session.uploadId)}/parts/3`, {
+    method: 'PUT',
+    headers: { 'Content-Length': '8' },
+    body: encoder.encode('12345678')
+  });
+  assert.equal(extraPart.status, 400);
+  const wrongSize = await call(env, `/api/upload/${encodeURIComponent(session.uploadId)}/parts/1`, {
+    method: 'PUT',
+    headers: { 'Content-Length': '7' },
+    body: encoder.encode('1234567')
+  });
+  assert.equal(wrongSize.status, 400);
+
   const parts = [];
   for (let index = 0; index < 2; index++) {
     const chunk = encoder.encode(content.slice(index * 8, (index + 1) * 8));
