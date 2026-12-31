@@ -12,6 +12,8 @@ const focusExpiry = document.getElementById('focus-expiry');
 const focusDownload = document.getElementById('focus-download');
 const focusClear = document.getElementById('focus-clear');
 
+const CHUNK_SIZE = 8 * 1024 * 1024;
+
 // Check URL pathname for specific file pre-focus (/share/:slug)
 const pathParts = window.location.pathname.split('/');
 const activeSlug = (pathParts[1] === 'share' && pathParts[2]) ? pathParts[2] : null;
@@ -191,11 +193,111 @@ dropZone.addEventListener('drop', (e) => {
 dropZone.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => handleFiles(fileInput.files));
 
-function handleFiles(files) {
-  [...files].forEach(uploadFile);
+async function handleFiles(files) {
+  for (const file of [...files]) {
+    await uploadFile(file);
+  }
 }
 
-function uploadFile(file) {
+function xhrUpload(method, url, body, headers, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    Object.entries(headers || {}).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    });
+    xhr.addEventListener('load', () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch (e) {}
+      resolve({ status: xhr.status, data });
+    });
+    xhr.addEventListener('error', () => reject(new Error('Network error')));
+    xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
+    xhr.send(body);
+  });
+}
+
+async function uploadSingle(file, onProgress) {
+  const res = await xhrUpload(
+    'POST',
+    '/api/upload',
+    file,
+    {
+      'X-File-Name': encodeURIComponent(file.name),
+      'Content-Type': file.type || 'application/octet-stream'
+    },
+    (loaded) => onProgress(loaded, file.size)
+  );
+  if (res.status !== 200 || !res.data?.success) {
+    throw new Error(res.data?.error || `Upload failed (${res.status})`);
+  }
+  return res.data;
+}
+
+async function uploadMultipart(file, onProgress) {
+  const init = await fetch('/api/upload/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: file.name,
+      size: file.size,
+      contentType: file.type || 'application/octet-stream'
+    })
+  });
+  let session = null;
+  try {
+    session = await init.json();
+  } catch (e) {}
+  if (!init.ok || !session?.success) {
+    throw new Error(session?.error || `Could not start upload (${init.status})`);
+  }
+
+  const { uploadId, partSize } = session;
+  const parts = [];
+  let offset = 0;
+  let partNumber = 1;
+  try {
+    while (offset < file.size) {
+      const end = Math.min(offset + partSize, file.size);
+      const chunk = file.slice(offset, end);
+      const res = await xhrUpload(
+        'PUT',
+        `/api/upload/${encodeURIComponent(uploadId)}/parts/${partNumber}`,
+        chunk,
+        { 'Content-Type': 'application/octet-stream' },
+        (loaded) => onProgress(offset + loaded, file.size)
+      );
+      if (res.status !== 200 || !res.data?.success) {
+        throw new Error(res.data?.error || `Upload failed (${res.status})`);
+      }
+      parts.push({ partNumber: res.data.partNumber, etag: res.data.etag });
+      offset = end;
+      partNumber += 1;
+      onProgress(offset, file.size);
+    }
+    const complete = await fetch(`/api/upload/${encodeURIComponent(uploadId)}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parts })
+    });
+    let result = null;
+    try {
+      result = await complete.json();
+    } catch (e) {}
+    if (!complete.ok || !result?.success) {
+      throw new Error(result?.error || `Could not finish upload (${complete.status})`);
+    }
+    return result;
+  } catch (error) {
+    fetch(`/api/upload/${encodeURIComponent(uploadId)}`, { method: 'DELETE' }).catch(() => {});
+    throw error;
+  }
+}
+
+async function uploadFile(file) {
   progressCard.classList.remove('hidden');
 
   const progressItem = document.createElement('div');
@@ -225,41 +327,30 @@ function uploadFile(file) {
   progressItem.appendChild(barBg);
   progressList.appendChild(progressItem);
 
-  const xhr = new XMLHttpRequest();
-  const formData = new FormData();
-  formData.append('file', file);
+  const updateProgress = (loaded, total) => {
+    const percent = total > 0 ? Math.min(100, Math.round((loaded * 100) / total)) : 100;
+    bar.style.width = `${percent}%`;
+    pctSpan.textContent = `${percent}%`;
+  };
 
-  xhr.upload.addEventListener('progress', (e) => {
-    if (e.lengthComputable) {
-      const percent = Math.round((e.loaded * 100) / e.total);
-      bar.style.width = `${percent}%`;
-      pctSpan.textContent = `${percent}%`;
-    }
-  });
-
-  xhr.addEventListener('load', () => {
-    if (xhr.status === 200) {
-      const res = JSON.parse(xhr.responseText);
-      pctSpan.innerHTML = `<span style="color:#14b8a6; font-weight:600;">Uploaded!</span>`;
-      showToast(`Successfully uploaded ${file.name}`);
-      loadFiles();
-      setTimeout(() => {
-        progressItem.remove();
-        if (progressList.children.length === 0) {
-          progressCard.classList.add('hidden');
-        }
-      }, 2000);
+  try {
+    if (file.size <= CHUNK_SIZE) {
+      await uploadSingle(file, updateProgress);
     } else {
-      pctSpan.innerHTML = `<span style="color:#f43f5e; font-weight:600;">Error</span>`;
-      showToast(`Failed to upload ${file.name}`);
+      await uploadMultipart(file, updateProgress);
     }
-  });
-
-  xhr.addEventListener('error', () => {
-    pctSpan.innerHTML = `<span style="color:#f43f5e; font-weight:600;">Failed</span>`;
-    showToast(`Network error uploading ${file.name}`);
-  });
-
-  xhr.open('POST', '/api/upload');
-  xhr.send(formData);
+    updateProgress(file.size, file.size);
+    pctSpan.innerHTML = `<span style="color:#14b8a6; font-weight:600;">Uploaded!</span>`;
+    showToast(`Successfully uploaded ${file.name}`);
+    loadFiles();
+    setTimeout(() => {
+      progressItem.remove();
+      if (progressList.children.length === 0) {
+        progressCard.classList.add('hidden');
+      }
+    }, 2000);
+  } catch (error) {
+    pctSpan.innerHTML = `<span style="color:#f43f5e; font-weight:600;">Error</span>`;
+    showToast(`Failed to upload ${file.name}${error.message ? `: ${error.message}` : ''}`);
+  }
 }

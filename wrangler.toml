@@ -1,0 +1,28 @@
+name = "twodrive"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-31"
+workers_dev = true
+
+routes = [
+  { pattern = "twodrive.mufidu.com", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "twodrive-files"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "twodrive-db"
+database_id = "b3fec9fe-6bd5-466d-8761-2fadc5520288"
+
+[vars]
+MAX_FILE_SIZE = "2147483648"
+MAX_STORAGE_QUOTA = "8589934592"
+CHUNK_SIZE = "8388608"
+MAX_CLASS_A = "50000"
+MAX_CLASS_B = "2000000"

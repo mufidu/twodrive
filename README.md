@@ -1,84 +1,68 @@
-# Premium Ephemeral File Sharing Server
+# TwoDrive
 
-A beautiful, light, space-themed file-sharing web application built for seamless temporary file sharing. Features a sleek glassmorphic UI, mobile-friendly touch targets, automated lifecycle purging, and dictionary-based memorable links.
+Temporary file sharing at [twodrive.mufidu.com](https://twodrive.mufidu.com). Files live in a Cloudflare R2 bucket and the app runs on a Cloudflare Worker, so it does not depend on the DeskMini.
 
-**Production URL:** [https://twodrive.mufidu.com](https://twodrive.mufidu.com)
+## Architecture
 
----
+- **UI:** static files in `public/` served by Workers Static Assets.
+- **API:** `worker/index.mjs` on Cloudflare Workers.
+- **Files:** R2 bucket `twodrive-files`, under `files/<slug>`.
+- **Metadata and budgets:** D1 database `twodrive-db` (tables `files`, `uploads`, `budgets`).
+- **Retention:** 7 days. Expired files are deleted lazily when the list or a download is requested.
+- **Uploads:** files up to 8 MiB go in one streaming POST. Larger files (up to the 2 GiB app limit) use R2 multipart uploads in 8 MiB chunks, so the Worker never buffers a whole file.
+- **Downloads:** streaming from R2 with single byte-range support.
 
-## 🚀 Features
+The old Node/Express server and its dependencies were removed. The DeskMini `fileshare` WinSW service was stopped and unregistered; the R2 bucket and Worker do not need that machine.
 
-- **Large File Support:** Allows uploading files up to **2 GB**.
-- **Memorable Links:** Automatically generates memorable URLs using a 2-word random combination of Datacom/IP/MPLS technical terms (e.g., `https://twodrive.mufidu.com/share/ospf-bgp`).
-- **Auto-Expiration:** Shared files automatically expire and are purged after **7 days** (running on passive checks and an hourly background task).
-- **Responsive UI/UX:**
-  - Modern space-inspired background with high-performance CSS glassmorphism panels.
-  - Interactive drag-and-drop region with live upload progress tracking.
-  - Mobile optimized layout: switches to high-tap-target emoji-only buttons (`🔗`, `📥`, `🗑️`) on smaller screens to avoid wrapping and text truncation.
-- **Robust Event Logging:**
-  - Console prints pretty, color-coded, emoji-labeled activities (`🚀`, `📤`, `📥`, `🗑️`, `🧹`, `❌`, `🔗`).
-  - Client copy link actions are tracked and sent to the backend.
-  - All logs are stripped of ANSI colors and persisted to `activity.log`.
-- **Atomic Operations:** Uses temporary-swap naming conventions on disk to guarantee zero metadata file corruption during concurrent operations.
+## Free-tier guardrails
 
----
+The Worker is on Workers Free. Static assets are free and unlimited; dynamic requests stop at Cloudflare's 100,000/day limit instead of billing. Workers Logs is disabled. D1 is on its free allowance.
 
-## 🛠️ Architecture & Tech Stack
+R2 has a monthly free allowance of 10 GB-month storage, 1M Class A operations, and 10M Class B operations. The app enforces lower hard caps in `wrangler.toml` so it stays inside that allowance:
 
-- **Frontend:** Vanilla HTML5, modern typography (Outfit, JetBrains Mono), and flexible CSS3. No heavy JS frameworks.
-- **Backend:** Node.js Express server.
-- **Multipart Upload Engine:** Multer.
-- **Database:** Flat JSON database (`metadata.json`) designed with atomic write swap files.
-- **Test Suite:** Native Node.js test runner (`node --test`) with decoupled mock databases for integration testing.
+| Limit | App cap | R2 free allowance |
+|---|---:|---:|
+| Active plus pending storage | 8 GiB | 10 GB-month |
+| Class A writes per UTC month | 50,000 | 1,000,000 |
+| Class B reads per UTC month | 2,000,000 | 10,000,000 |
 
----
+Every R2 read/write reserves budget in D1 first and gets a 429 or 503 once the cap is reached. Pending multipart uploads reserve quota at init, and the bucket lifecycle aborts incomplete multipart uploads after one day. R2 object deletes and multipart aborts are free operations.
 
-## 📦 Getting Started
+The Cloudflare account still has the R2 pay-as-you-go subscription, and R2's free allowance is shared with other buckets on the account. The guard bounds TwoDrive itself; it cannot bound another bucket or a future Cloudflare pricing change.
 
-### 1. Installation
+## Development
 
-Clone the repository and install the dependencies:
-```bash
-npm install
+Wrangler 4.177+ is installed globally. There are no npm dependencies to install.
+
+```powershell
+cd C:\Users\USER\repos\fileshare
+npm test          # node --test tests/worker.test.mjs, uses node:sqlite as a D1 stand-in
+wrangler dev      # local Worker with local R2/D1
+wrangler deploy   # deploy Worker, assets, and twodrive.mufidu.com custom domain
+wrangler tail twodrive
 ```
 
-### 2. Running Tests
+The Worker creates its D1 tables on first use. Bindings and public limits live in `wrangler.toml`.
 
-Run the integration and unit tests:
-```bash
-npm test
-```
+## API
 
-### 3. Running Server Locally
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/files` | List active files |
+| POST | `/api/upload` | Single-shot upload; raw request body, `X-File-Name` header (URI-encoded), `Content-Length` required |
+| POST | `/api/upload/init` | Start multipart upload: JSON `{filename, size, contentType}` |
+| PUT | `/api/upload/:uploadId/parts/:partNumber` | Upload one raw part (up to `CHUNK_SIZE`) |
+| POST | `/api/upload/:uploadId/complete` | Finish multipart upload with `{parts:[{partNumber, etag}]}` |
+| DELETE | `/api/upload/:uploadId` | Abort multipart upload |
+| GET/HEAD | `/download/:slug` | Download or inspect file; supports `Range: bytes=start-end` |
+| DELETE | `/api/files/:slug` | Delete file and metadata |
+| POST | `/api/log-event` | Validate and log client-side copy events |
+| GET | `/share/:slug` | Serve the SPA shell for a shared link |
 
-Start the server locally on port 3000:
-```bash
-npm start
-```
+## Operations
 
----
-
-## 🌐 Production Ingress Tunnel Routing
-
-This application is designed to be hosted from local servers (e.g., Android/Termux) and exposed securely using a Cloudflare Tunnel:
-
-1. Map the ingress domain in your `config.yml`:
-   ```yaml
-   ingress:
-     - hostname: twodrive.mufidu.com
-       service: http://localhost:3000
-   ```
-2. Create the DNS CNAME record:
-   ```bash
-   cloudflared tunnel route dns <tunnel-uuid> twodrive.mufidu.com
-   ```
-3. Boot the tunnel using the CGO network resolver bypass to resolve Android DNS loopback issues:
-   ```bash
-   GODEBUG=netdns=cgo cloudflared tunnel run
-   ```
-
----
-
-## 📄 License
-
-Open-source and free to use. Made with ❤️.
+- Bucket: `twodrive-files` (Standard storage, no public access; only the Worker binding reaches it).
+- Database: `twodrive-db` in APAC.
+- Worker: `twodrive`, custom domain `twodrive.mufidu.com`, preview `twodrive.mufidu.workers.dev`.
+- Pages: `/` serves the upload dashboard; `/share/overtime-december-2026` is the migrated existing link.
+- Old local data under `shared_files/`, `metadata.json`, and `activity.log` is legacy from the DeskMini Node server and is gitignored.

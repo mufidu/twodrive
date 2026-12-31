@@ -1,4 +1,7 @@
 node_modules/
+.wrangler/
+
+# Legacy local Node data kept on the DeskMini after the R2 migration.
 shared_files/
 shared_files_test/
 metadata.json
@@ -6,3 +9,4 @@ metadata.test.json
 *.tmp
 activity.log
 overtime_nov/
+overtime_nov_nov29/
