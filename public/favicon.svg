@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>TwoDrive</title>
+  <rect x="1" y="1" width="62" height="62" rx="11" fill="#F4EFE4" stroke="#1C2621" stroke-width="2"/>
+  <text x="32" y="42" text-anchor="middle" font-family="Iowan Old Style, Palatino Linotype, Palatino, Georgia, serif" font-size="38" font-weight="700" fill="#1C2621">2</text>
+  <rect x="14" y="48" width="36" height="4" rx="2" fill="#1C2621"/>
+  <rect x="14" y="55" width="18" height="4" rx="2" fill="#A23E19"/>
+</svg>

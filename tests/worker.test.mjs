@@ -193,7 +193,8 @@ class MockD1 {
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8'
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml'
 };
 
 const assets = {
@@ -253,6 +254,11 @@ test('Static assets, share fallback, and security headers', async () => {
   const css = await call(env, '/style.css');
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /text\/css/);
+
+  const icon = await call(env, '/favicon.svg');
+  assert.equal(icon.status, 200);
+  assert.match(icon.headers.get('content-type'), /image\/svg\+xml/);
+  assert.match(await icon.text(), /#a23e19/i);
 
   const shared = await call(env, '/share/any-slug');
   assert.equal(shared.status, 200);

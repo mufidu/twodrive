@@ -20,6 +20,10 @@ Neutrals carry structure. The accent is reserved for the primary action of the c
 - Interface text: Segoe UI/system sans stack, chosen for plain readability at small sizes.
 - Filenames and short technical values: system monospace, chosen to separate literal identifiers from prose. No large monospace headings.
 
+## Favicon
+
+The tab icon in `public/favicon.svg` is a warm paper tile with a deep-ink serif numeral `2` over the two-rule motif: one full ink rule and one short burnt-orange rule. It reuses the existing palette and typography, stays legible at 16px as a bold monogram, and avoids a separate gradient, emoji, or stock icon style.
+
 ## Layout and spacing
 
 The page is one wide column up to 1100px. The masthead holds the wordmark, tagline, and theme toggle. The main dashboard is an asymmetric two-column composition: a narrower upload intake on the left, a wider active-file ledger on the right. At 820px it becomes one column with the upload intake first. A shared link replaces the workspace with one focused dispatch panel, so the recipient sees the file before any management controls.
