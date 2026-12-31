@@ -256,7 +256,7 @@ test('Static assets, share fallback, and security headers', async () => {
 
   const shared = await call(env, '/share/any-slug');
   assert.equal(shared.status, 200);
-  assert.match(await shared.text(), /<h1 id="main-title">TwoDrive<\/h1>/);
+  assert.match(await shared.text(), /<h1 class="wordmark">TwoDrive<\/h1>/);
 
   assert.equal((await call(env, '/non-existent-route')).status, 404);
   assert.equal((await call(env, '/api/nope')).status, 404);

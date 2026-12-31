@@ -4,7 +4,7 @@ Temporary file sharing at [twodrive.mufidu.com](https://twodrive.mufidu.com). Fi
 
 ## Architecture
 
-- **UI:** static files in `public/` served by Workers Static Assets.
+- **UI:** static files in `public/` served by Workers Static Assets. The interface follows [DESIGN.md](DESIGN.md): a warm paper-ledger layout with a working light/dark theme, text-only controls, keyboard focus states, and no external fonts or decorative assets.
 - **API:** `worker/index.mjs` on Cloudflare Workers.
 - **Files:** R2 bucket `twodrive-files`, under `files/<slug>`.
 - **Metadata and budgets:** D1 database `twodrive-db` (tables `files`, `uploads`, `budgets`).

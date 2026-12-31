@@ -1,22 +1,72 @@
 const dropZone = document.getElementById('drop-zone');
 const fileInput = document.getElementById('file-input');
+const chooseFiles = document.getElementById('choose-files');
 const progressCard = document.getElementById('progress-card');
 const progressList = document.getElementById('progress-list');
-const filesBody = document.getElementById('files-body');
+const fileList = document.getElementById('file-list');
+const fileCount = document.getElementById('file-count');
 const toastContainer = document.getElementById('toast-container');
+const workspace = document.getElementById('workspace');
+const themeToggle = document.getElementById('theme-toggle');
 
 const focusCard = document.getElementById('focus-card');
+const focusDetails = document.getElementById('focus-details');
 const focusName = document.getElementById('focus-name');
 const focusSize = document.getElementById('focus-size');
 const focusExpiry = document.getElementById('focus-expiry');
 const focusDownload = document.getElementById('focus-download');
 const focusClear = document.getElementById('focus-clear');
+const focusError = document.getElementById('focus-error');
+const focusErrorText = document.getElementById('focus-error-text');
+const focusErrorClear = document.getElementById('focus-error-clear');
+const focusActions = document.getElementById('focus-actions');
 
 const CHUNK_SIZE = 8 * 1024 * 1024;
+const THEME_KEY = 'twodrive-theme';
 
-// Check URL pathname for specific file pre-focus (/share/:slug)
+function readStoredTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+function applyTheme(theme, persist = false) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  themeToggle.textContent = dark ? 'Light theme' : 'Dark theme';
+  themeToggle.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+    } catch (e) {}
+  }
+}
+
+const storedTheme = readStoredTheme();
+const initialTheme = storedTheme === 'dark' || storedTheme === 'light'
+  ? storedTheme
+  : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+applyTheme(initialTheme);
+themeToggle.addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
+});
+
+// Check URL pathname for a focused share link (/share/:slug)
+function decodeSlug(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    return value;
+  }
+}
+
 const pathParts = window.location.pathname.split('/');
-const activeSlug = (pathParts[1] === 'share' && pathParts[2]) ? pathParts[2] : null;
+const activeSlug = (pathParts[1] === 'share' && pathParts[2]) ? decodeSlug(pathParts[2]) : null;
+if (activeSlug) {
+  workspace.hidden = true;
+}
 
 // Initialize page
 window.addEventListener('DOMContentLoaded', () => {
@@ -34,7 +84,7 @@ function showToast(message) {
   setTimeout(() => {
     toast.style.opacity = '0';
     setTimeout(() => toast.remove(), 300);
-  }, 3000);
+  }, 3500);
 }
 
 function formatBytes(bytes, decimals = 2) {
@@ -46,152 +96,225 @@ function formatBytes(bytes, decimals = 2) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
-// Load All Files
+function renderFileState(message) {
+  fileList.replaceChildren();
+  const item = document.createElement('li');
+  item.className = 'state-row';
+  item.textContent = message;
+  fileList.appendChild(item);
+}
+
+function renderFiles(files) {
+  fileCount.textContent = files.length === 1 ? '1 file' : `${files.length} files`;
+  if (files.length === 0) {
+    renderFileState('No active files yet. Upload one to get a share link.');
+    return;
+  }
+
+  fileList.replaceChildren();
+  files.forEach((file) => {
+    const link = `${window.location.origin}/share/${encodeURIComponent(file.slug)}`;
+    const row = document.createElement('li');
+    row.className = 'file-row';
+
+    const info = document.createElement('div');
+    info.className = 'file-info';
+
+    const name = document.createElement('p');
+    name.className = 'file-name';
+    name.title = file.name;
+    name.textContent = file.name;
+
+    const meta = document.createElement('p');
+    meta.className = 'file-meta';
+    const size = document.createElement('span');
+    size.textContent = formatBytes(file.size);
+    const expiry = document.createElement('span');
+    expiry.textContent = `Expires in ${file.expiresInDays} days`;
+    meta.append(size, expiry);
+    info.append(name, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.className = 'btn btn-secondary';
+    copyButton.textContent = 'Copy link';
+    copyButton.setAttribute('aria-label', `Copy link for ${file.name}`);
+    copyButton.addEventListener('click', () => copyLink(link, file.name));
+
+    const download = document.createElement('a');
+    download.className = 'btn btn-secondary';
+    download.href = `/download/${encodeURIComponent(file.slug)}`;
+    download.setAttribute('download', file.name);
+    download.setAttribute('aria-label', `Download ${file.name}`);
+    download.textContent = 'Download';
+
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'btn btn-danger';
+    deleteButton.textContent = 'Delete';
+    deleteButton.setAttribute('aria-label', `Delete ${file.name}`);
+    deleteButton.addEventListener('click', () => deleteFile(file.slug, file.name));
+
+    actions.append(copyButton, download, deleteButton);
+    row.append(info, actions);
+    fileList.appendChild(row);
+  });
+}
+
+// Load all active files
 async function loadFiles() {
   try {
-    const res = await fetch('/api/files');
+    const res = await fetch('/api/files', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Request failed with ${res.status}`);
     const files = await res.json();
-    if (files.length === 0) {
-      filesBody.innerHTML = `<tr><td colspan="4" class="empty-state">No files currently shared.</td></tr>`;
+    if (!Array.isArray(files)) throw new Error('Unexpected response');
+    renderFiles(files);
+  } catch (e) {
+    fileCount.textContent = '';
+    renderFileState('Could not load active files. Check your connection, then reload the page.');
+  }
+}
+
+function showDashboard() {
+  focusCard.hidden = true;
+  workspace.hidden = false;
+  if (window.location.pathname !== '/') {
+    window.history.pushState({}, '', '/');
+  }
+}
+
+function showFocusUnavailable(message) {
+  workspace.hidden = true;
+  focusCard.hidden = false;
+  focusDetails.hidden = true;
+  focusActions.hidden = true;
+  focusErrorText.textContent = message;
+  focusError.hidden = false;
+}
+
+// Load the focused single-file view
+async function loadFocusedFile(slug) {
+  workspace.hidden = true;
+  try {
+    const res = await fetch('/api/files', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Request failed with ${res.status}`);
+    const files = await res.json();
+    const file = Array.isArray(files) ? files.find((item) => item.slug === slug) : null;
+    if (!file) {
+      showFocusUnavailable('This link is unavailable. The file may have expired or been deleted.');
       return;
     }
-
-    filesBody.innerHTML = '';
-    files.forEach(file => {
-      const link = `${window.location.origin}/share/${encodeURIComponent(file.slug)}`;
-      const tr = document.createElement('tr');
-
-      const tdName = document.createElement('td');
-      tdName.className = 'mono-text file-name';
-      tdName.title = file.name;
-      tdName.textContent = file.name;
-
-      const tdSize = document.createElement('td');
-      tdSize.className = 'meta-text';
-      tdSize.textContent = formatBytes(file.size);
-
-      const tdExpiry = document.createElement('td');
-      tdExpiry.className = 'expiry-text';
-      tdExpiry.textContent = `${file.expiresInDays} days`;
-
-      const tdActions = document.createElement('td');
-      const divActions = document.createElement('div');
-      divActions.className = 'actions-container';
-
-      const btnCopy = document.createElement('button');
-      btnCopy.className = 'btn btn-secondary btn-icon';
-      btnCopy.innerHTML = '<span class="btn-emoji">🔗</span><span class="btn-text">Copy Link</span>';
-      btnCopy.addEventListener('click', () => copyLink(link, file.name));
-
-      const aDownload = document.createElement('a');
-      aDownload.className = 'btn btn-primary btn-icon';
-      aDownload.href = `/download/${encodeURIComponent(file.slug)}`;
-      aDownload.innerHTML = '<span class="btn-emoji">📥</span><span class="btn-text">Download</span>';
-
-      const btnDelete = document.createElement('button');
-      btnDelete.className = 'btn btn-danger btn-icon';
-      btnDelete.innerHTML = '<span class="btn-emoji">🗑️</span><span class="btn-text">Delete</span>';
-      btnDelete.addEventListener('click', () => deleteFile(file.slug));
-
-      divActions.appendChild(btnCopy);
-      divActions.appendChild(aDownload);
-      divActions.appendChild(btnDelete);
-      tdActions.appendChild(divActions);
-
-      tr.appendChild(tdName);
-      tr.appendChild(tdSize);
-      tr.appendChild(tdExpiry);
-      tr.appendChild(tdActions);
-
-      filesBody.appendChild(tr);
-    });
+    workspace.hidden = true;
+    focusCard.hidden = false;
+    focusError.hidden = true;
+    focusDetails.hidden = false;
+    focusActions.hidden = false;
+    focusName.textContent = file.name;
+    focusSize.textContent = formatBytes(file.size);
+    focusExpiry.textContent = `${file.expiresInDays} days`;
+    focusDownload.href = `/download/${encodeURIComponent(file.slug)}`;
+    focusDownload.setAttribute('aria-label', `Download ${file.name}`);
   } catch (e) {
-    filesBody.innerHTML = `<tr><td colspan="4" class="empty-state">Error loading dashboard files.</td></tr>`;
+    showFocusUnavailable('Could not load this shared file. Check your connection, then reload the page.');
   }
 }
 
-// Load focused single file card
-async function loadFocusedFile(slug) {
-  try {
-    const res = await fetch('/api/files');
-    const files = await res.json();
-    const file = files.find(f => f.slug === slug);
-    if (file) {
-      focusName.textContent = file.name;
-      focusSize.textContent = formatBytes(file.size);
-      focusExpiry.textContent = `Expires in ${file.expiresInDays} days`;
-      focusDownload.href = `/download/${file.slug}`;
-      focusCard.classList.remove('hidden');
-      // Hide upload drops zone on specific focus view by default
-      dropZone.classList.add('hidden');
-    } else {
-      showToast('Shared file link not found or expired.');
-    }
-  } catch (e) {
-    showToast('Could not fetch shared file details.');
-  }
-}
+focusClear.addEventListener('click', showDashboard);
+focusErrorClear.addEventListener('click', showDashboard);
 
-focusClear.addEventListener('click', () => {
-  focusCard.classList.add('hidden');
-  dropZone.classList.remove('hidden');
-  window.history.pushState({}, '', '/');
+window.addEventListener('popstate', () => {
+  const parts = window.location.pathname.split('/');
+  if (parts[1] === 'share' && parts[2]) {
+    loadFocusedFile(decodeSlug(parts[2]));
+  } else {
+    focusCard.hidden = true;
+    workspace.hidden = false;
+  }
 });
 
-window.copyLink = function(link, filename) {
-  navigator.clipboard.writeText(link);
-  showToast('Copied shareable link to clipboard!');
-  
-  // Log event to backend
+async function writeClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {}
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '0';
+  area.style.left = '0';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.focus();
+  area.select();
+  area.setSelectionRange(0, area.value.length);
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch (e) {}
+  area.remove();
+  return copied;
+}
+
+window.copyLink = async function(link, filename) {
+  const copied = await writeClipboard(link);
+  if (!copied) {
+    showToast('Could not copy the link. Open the file page and copy the address instead.');
+    return;
+  }
+  showToast('Share link copied.');
   fetch('/api/log-event', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ event: 'COPY', details: `Link for "${filename}" copied` })
-  }).catch(console.error);
+  }).catch(() => {});
 };
 
-window.deleteFile = async function(slug) {
-  if (!confirm('Are you sure you want to delete this file?')) return;
+window.deleteFile = async function(slug, filename) {
+  if (!confirm(`Delete "${filename}"? This removes the file and its share link.`)) return;
   try {
-    const res = await fetch(`/api/files/${slug}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (data.success) {
-      showToast('File deleted successfully.');
-      loadFiles();
-      if (activeSlug === slug) {
-        focusCard.classList.add('hidden');
-        dropZone.classList.remove('hidden');
-        window.history.pushState({}, '', '/');
-      }
-    }
+    const res = await fetch(`/api/files/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (e) {}
+    if (!res.ok || !data.success) throw new Error(data.error || `Request failed with ${res.status}`);
+    showToast(`Deleted ${filename}.`);
+    await loadFiles();
   } catch (e) {
-    showToast('Could not delete file.');
+    showToast(`Could not delete ${filename}. ${e.message || 'Try again.'}`);
   }
 };
 
-// Drag and Drop Events
-['dragenter', 'dragover'].forEach(eventName => {
-  dropZone.addEventListener(eventName, (e) => {
-    e.preventDefault();
+// Drag and drop events
+['dragenter', 'dragover'].forEach((eventName) => {
+  dropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
     dropZone.classList.add('dragover');
   }, false);
 });
 
-['dragleave', 'drop'].forEach(eventName => {
-  dropZone.addEventListener(eventName, (e) => {
-    e.preventDefault();
+['dragleave', 'drop'].forEach((eventName) => {
+  dropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
     dropZone.classList.remove('dragover');
   }, false);
 });
 
-dropZone.addEventListener('drop', (e) => {
-  const dt = e.dataTransfer;
-  const files = dt.files;
-  handleFiles(files);
+dropZone.addEventListener('drop', (event) => {
+  handleFiles(event.dataTransfer.files);
 });
 
-dropZone.addEventListener('click', () => fileInput.click());
-fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+chooseFiles.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  handleFiles(fileInput.files);
+  fileInput.value = '';
+});
 
 async function handleFiles(files) {
   for (const file of [...files]) {
@@ -298,7 +421,7 @@ async function uploadMultipart(file, onProgress) {
 }
 
 async function uploadFile(file) {
-  progressCard.classList.remove('hidden');
+  progressCard.hidden = false;
 
   const progressItem = document.createElement('div');
   progressItem.className = 'progress-item';
@@ -314,8 +437,7 @@ async function uploadFile(file) {
   pctSpan.className = 'pct';
   pctSpan.textContent = '0%';
 
-  progressInfo.appendChild(nameSpan);
-  progressInfo.appendChild(pctSpan);
+  progressInfo.append(nameSpan, pctSpan);
 
   const barBg = document.createElement('div');
   barBg.className = 'progress-bar-bg';
@@ -323,8 +445,7 @@ async function uploadFile(file) {
   bar.className = 'progress-bar-fill';
   barBg.appendChild(bar);
 
-  progressItem.appendChild(progressInfo);
-  progressItem.appendChild(barBg);
+  progressItem.append(progressInfo, barBg);
   progressList.appendChild(progressItem);
 
   const updateProgress = (loaded, total) => {
@@ -340,17 +461,19 @@ async function uploadFile(file) {
       await uploadMultipart(file, updateProgress);
     }
     updateProgress(file.size, file.size);
-    pctSpan.innerHTML = `<span style="color:#14b8a6; font-weight:600;">Uploaded!</span>`;
-    showToast(`Successfully uploaded ${file.name}`);
+    pctSpan.className = 'pct upload-ok';
+    pctSpan.textContent = 'Uploaded';
+    showToast(`Uploaded ${file.name}.`);
     loadFiles();
     setTimeout(() => {
       progressItem.remove();
       if (progressList.children.length === 0) {
-        progressCard.classList.add('hidden');
+        progressCard.hidden = true;
       }
-    }, 2000);
+    }, 2500);
   } catch (error) {
-    pctSpan.innerHTML = `<span style="color:#f43f5e; font-weight:600;">Error</span>`;
-    showToast(`Failed to upload ${file.name}${error.message ? `: ${error.message}` : ''}`);
+    pctSpan.className = 'pct upload-error';
+    pctSpan.textContent = 'Error';
+    showToast(`Could not upload ${file.name}. ${error.message || 'Try again.'}`);
   }
 }

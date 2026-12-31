@@ -4,78 +4,79 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TwoDrive</title>
-  <meta name="description" content="Simple, secure, temporary file sharing on twodrive.mufidu.com">
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
+  <meta name="description" content="TwoDrive temporary file sharing at twodrive.mufidu.com. Files expire seven days after upload.">
   <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="background-container"></div>
-  <main class="glass-container">
-    <header>
-      <h1 id="main-title">TwoDrive</h1>
-      <p class="subtitle">Temporary file hosting. Autodeletes in 7 days.</p>
+  <div class="page">
+    <header class="site-header">
+      <div class="identity">
+        <h1 class="wordmark">TwoDrive</h1>
+        <p class="tagline">Temporary file sharing. Files expire seven days after upload.</p>
+      </div>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme">Dark theme</button>
     </header>
 
-    <!-- Pre-focused specific file share card -->
-    <section id="focus-card" class="card hidden">
-      <h2>Shared File</h2>
-      <div class="file-details">
-        <div class="file-icon">📄</div>
-        <div>
-          <h3 id="focus-name" class="mono-text">filename.ext</h3>
-          <p id="focus-size" class="meta-text">0 Bytes</p>
-          <p id="focus-expiry" class="expiry-text">Expires in 7.00 days</p>
+    <main class="main">
+      <section id="focus-card" class="focus-panel" aria-labelledby="focus-heading" hidden>
+        <h2 id="focus-heading">Shared file</h2>
+        <div id="focus-details">
+          <p id="focus-name" class="focus-name">filename.ext</p>
+          <dl class="focus-meta">
+            <div>
+              <dt>Size</dt>
+              <dd id="focus-size">0 Bytes</dd>
+            </div>
+            <div>
+              <dt>Expires in</dt>
+              <dd id="focus-expiry">7 days</dd>
+            </div>
+          </dl>
         </div>
+        <div id="focus-error" class="focus-error" role="alert" hidden>
+          <p id="focus-error-text">This link is unavailable. The file may have expired or been deleted.</p>
+          <button type="button" class="btn btn-secondary" id="focus-error-clear">View active files</button>
+        </div>
+        <div id="focus-actions" class="focus-actions">
+          <a id="focus-download" class="btn btn-primary" href="#" download>Download file</a>
+          <button type="button" class="btn btn-secondary" id="focus-clear">View all active files</button>
+        </div>
+      </section>
+
+      <div id="workspace" class="workspace">
+        <section class="intake" aria-labelledby="intake-heading">
+          <h2 id="intake-heading">Upload files</h2>
+          <div id="drop-zone" class="dropzone">
+            <p class="drop-title">Drop files here</p>
+            <p class="drop-hint">or choose them from your device.</p>
+            <button type="button" class="btn btn-primary" id="choose-files">Choose files</button>
+            <p class="limit-text">Up to 2 GB per file.</p>
+          </div>
+          <input type="file" id="file-input" multiple hidden>
+          <div id="progress-card" class="progress-panel" role="status" aria-live="polite" hidden>
+            <h2 class="progress-heading">Uploading</h2>
+            <div id="progress-list"></div>
+          </div>
+        </section>
+
+        <section class="active" aria-labelledby="active-heading">
+          <div class="section-head">
+            <h2 id="active-heading">Active files</h2>
+            <p id="file-count" class="file-count" aria-live="polite"></p>
+          </div>
+          <ul id="file-list" class="file-list" aria-live="polite">
+            <li class="state-row">Loading active files...</li>
+          </ul>
+        </section>
       </div>
-      <div class="button-group">
-        <a id="focus-download" class="btn btn-primary" href="#" download>Download File</a>
-        <button id="focus-clear" class="btn btn-secondary">Go to Dashboard</button>
-      </div>
-    </section>
+    </main>
 
-    <!-- Drag & Drop Zone -->
-    <section id="drop-zone" class="card dropzone">
-      <input type="file" id="file-input" class="hidden" multiple>
-      <div class="dropzone-content">
-        <div class="upload-icon">⚡</div>
-        <h3>Drag & Drop Files</h3>
-        <p>or <span class="browse-link">browse files</span> from your device</p>
-        <span class="limit-text">Max file size: 2 GB</span>
-      </div>
-    </section>
+    <footer class="site-footer">
+      <p>Files live in Cloudflare R2 and are removed after seven days.</p>
+    </footer>
+  </div>
 
-    <!-- Active Uploads Progress Card -->
-    <section id="progress-card" class="card hidden">
-      <h2>Uploading Files</h2>
-      <div id="progress-list"></div>
-    </section>
-
-    <!-- Shared Files List -->
-    <section class="card">
-      <h2>Files Dashboard</h2>
-      <div class="table-container">
-        <table id="files-table">
-          <thead>
-            <tr>
-              <th>File Name</th>
-              <th>Size</th>
-              <th>Time Left</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="files-body">
-            <tr>
-              <td colspan="4" class="empty-state">Loading active shares...</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <!-- Toast Notifications -->
-  <div id="toast-container"></div>
-
-  <script src="/app.js"></script>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 </body>
 </html>
