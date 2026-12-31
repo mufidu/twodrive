@@ -2,14 +2,14 @@
 
 A beautiful, light, space-themed file-sharing web application built for seamless temporary file sharing. Features a sleek glassmorphic UI, mobile-friendly touch targets, automated lifecycle purging, and dictionary-based memorable links.
 
-**Production URL:** [https://cloud.mufidu.com](https://cloud.mufidu.com)
+**Production URL:** [https://twodrive.mufidu.com](https://twodrive.mufidu.com)
 
 ---
 
 ## 🚀 Features
 
 - **Large File Support:** Allows uploading files up to **2 GB**.
-- **Memorable Links:** Automatically generates memorable URLs using a 2-word random combination of Datacom/IP/MPLS technical terms (e.g., `https://cloud.mufidu.com/share/ospf-bgp`).
+- **Memorable Links:** Automatically generates memorable URLs using a 2-word random combination of Datacom/IP/MPLS technical terms (e.g., `https://twodrive.mufidu.com/share/ospf-bgp`).
 - **Auto-Expiration:** Shared files automatically expire and are purged after **7 days** (running on passive checks and an hourly background task).
 - **Responsive UI/UX:**
   - Modern space-inspired background with high-performance CSS glassmorphism panels.
@@ -65,12 +65,12 @@ This application is designed to be hosted from local servers (e.g., Android/Term
 1. Map the ingress domain in your `config.yml`:
    ```yaml
    ingress:
-     - hostname: cloud.mufidu.com
+     - hostname: twodrive.mufidu.com
        service: http://localhost:3000
    ```
 2. Create the DNS CNAME record:
    ```bash
-   cloudflared tunnel route dns <tunnel-uuid> cloud.mufidu.com
+   cloudflared tunnel route dns <tunnel-uuid> twodrive.mufidu.com
    ```
 3. Boot the tunnel using the CGO network resolver bypass to resolve Android DNS loopback issues:
    ```bash
