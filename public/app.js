@@ -310,6 +310,66 @@ dropZone.addEventListener('drop', (event) => {
   handleFiles(event.dataTransfer.files);
 });
 
+const PASTE_EXTENSIONS = {
+  'image/jpeg': 'jpg',
+  'image/svg+xml': 'svg',
+  'image/x-icon': 'ico',
+  'image/vnd.microsoft.icon': 'ico'
+};
+
+function extensionForType(type) {
+  const known = PASTE_EXTENSIONS[type];
+  if (known) return known;
+  const subtype = (type || '').split('/')[1] || '';
+  const cleaned = subtype.split('+')[0].replace(/[^a-z0-9]/gi, '').toLowerCase();
+  return cleaned || 'png';
+}
+
+function pastedImageName(file, index, total, now) {
+  const pad = (value) => String(value).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const suffix = total > 1 ? `-${index + 1}` : '';
+  return `pasted-${stamp}${suffix}.${extensionForType(file.type)}`;
+}
+
+function isImageFile(file) {
+  return Boolean(file) && typeof file.type === 'string' && file.type.startsWith('image/');
+}
+
+function clipboardImages(clipboardData) {
+  if (!clipboardData) return [];
+  const images = [];
+  const items = clipboardData.items ? [...clipboardData.items] : [];
+  for (const item of items) {
+    if (item.kind !== 'file') continue;
+    let file = null;
+    try {
+      file = item.getAsFile();
+    } catch (e) {}
+    if (isImageFile(file)) images.push(file);
+  }
+  if (images.length === 0 && clipboardData.files) {
+    for (const file of [...clipboardData.files]) {
+      if (isImageFile(file)) images.push(file);
+    }
+  }
+  return images;
+}
+
+document.addEventListener('paste', (event) => {
+  if (workspace.hidden) return;
+  const images = clipboardImages(event.clipboardData);
+  if (images.length === 0) return;
+  event.preventDefault();
+  const now = new Date();
+  const files = images.map((image, index) => new File(
+    [image],
+    pastedImageName(image, index, images.length, now),
+    { type: image.type }
+  ));
+  handleFiles(files);
+});
+
 chooseFiles.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
   handleFiles(fileInput.files);

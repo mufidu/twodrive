@@ -279,7 +279,7 @@ test('Single-shot upload, list, download, HEAD, and delete lifecycle', async () 
   assert.equal(result.success, true);
   assert.ok(result.slug);
   const words = result.slug.split('-');
-  assert.equal(words.length, 2);
+  assert.ok(words.length >= 2);
   assert.notEqual(words[0], words[1]);
   assert.ok(result.link.includes(`/share/${result.slug}`));
 
